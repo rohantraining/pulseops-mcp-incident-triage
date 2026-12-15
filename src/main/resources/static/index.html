@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PulseOps Incident Triage Console</title>
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; margin: 24px; background: #0f172a; color: #e2e8f0; }
+        h1 { margin-bottom: 4px; }
+        .sub { color: #94a3b8; margin-bottom: 20px; font-size: 14px; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .card { background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 16px; }
+        label { display: block; font-size: 12px; color: #94a3b8; margin-top: 10px; margin-bottom: 4px; }
+        input, textarea, select { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: #f8fafc; font-family: inherit; }
+        button { margin-top: 12px; padding: 9px 14px; border: none; border-radius: 6px; background: #3b82f6; color: white; font-weight: 600; cursor: pointer; }
+        button:hover { background: #2563eb; }
+        button.secondary { background: #475569; margin-left: 8px; }
+        button.secondary:hover { background: #64748b; }
+        pre { background: #020617; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 12px; white-space: pre-wrap; border: 1px solid #1e293b; }
+        .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; font-size: 12px; }
+        .badge { background: #334155; padding: 4px 8px; border-radius: 999px; }
+        .row-inline { display: grid; grid-template-columns: 2fr 1fr auto; gap: 10px; align-items: end; margin-top: 8px; }
+        .row-inline button { margin-top: 0; }
+        .status-msg { margin-top: 8px; font-size: 12px; color: #93c5fd; min-height: 16px; }
+    </style>
+</head>
+<body>
+<h1>PulseOps Incident Triage Console</h1>
+<div class="sub">Agent: <code>http://localhost:8080</code> &bull; Telemetry &amp; Tickets Server: <code>http://localhost:8081</code></div>
+
+<div class="grid">
+    <div class="card">
+        <h3>1. Run AI Triage (:8080)</h3>
+        <label for="promptInput">Incident Prompt</label>
+        <textarea id="promptInput" rows="3">Why are UPI / card settlement transactions failing since 10:00 AM?</textarea>
+        <button onclick="runTriage()">Run Triage</button>
+        <button class="secondary" onclick="approveTicket()">Approve P1 Ticket</button>
+
+        <div class="meta" style="margin-top:14px;">
+            <span class="badge" id="metaReqId">Req: -</span>
+            <span class="badge" id="metaDuration">Duration: -</span>
+            <span class="badge" id="metaService">Service: -</span>
+            <span class="badge" id="metaTicket">Ticket: -</span>
+        </div>
+        <pre id="triageOutput">Triage response will appear here...</pre>
+    </div>
+
+    <div class="card">
+        <h3>2. Inject Live Telemetry Log (:8081)</h3>
+        <label for="logService">Service</label>
+        <select id="logService">
+            <option value="payment-gateway-service">payment-gateway-service</option>
+            <option value="ledger-service">ledger-service</option>
+            <option value="fraud-check-service">fraud-check-service</option>
+        </select>
+        <label for="logTime">Timestamp (HH:mm:ss)</label>
+        <input id="logTime" value="10:20:00" />
+        <label for="logMessage">Error / Log Message</label>
+        <input id="logMessage" value="HikariPool-1 - Connection timeout after 500ms on UPI settlement" />
+        <button onclick="sendLog()">Ingest Log &amp; Mark DEGRADED</button>
+        <pre id="telemetryOutput">Telemetry result will appear here...</pre>
+    </div>
+</div>
+
+<div class="card" style="margin-top:16px;">
+    <h3>3. Incident Tickets (:8081)</h3>
+    <button onclick="loadTickets()">Refresh Tickets</button>
+
+    <div class="row-inline">
+        <div>
+            <label for="ticketIdInput">Ticket ID</label>
+            <input id="ticketIdInput" placeholder="e.g. INC-176D13" />
+        </div>
+        <div>
+            <label for="ticketStatusSelect">New Status</label>
+            <select id="ticketStatusSelect">
+                <option value="OPEN">OPEN</option>
+                <option value="IN_PROGRESS" selected>IN_PROGRESS</option>
+                <option value="RESOLVED">RESOLVED</option>
+            </select>
+        </div>
+        <button class="secondary" onclick="updateTicketStatus()">Update Status</button>
+    </div>
+    <div class="status-msg" id="ticketUpdateMsg"></div>
+
+    <pre id="ticketsOutput">Click "Refresh Tickets" to view created incidents...</pre>
+</div>
+
+<script>
+    const AGENT_URL = "http://localhost:8080";
+    const SERVER_URL = "http://localhost:8081";
+
+    async function runTriage(customPrompt) {
+      const prompt = customPrompt || document.getElementById("promptInput").value;
+      document.getElementById("triageOutput").textContent = "Investigating via MCP tools...";
+      try {
+        const res = await fetch(`${AGENT_URL}/api/triage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt })
+        });
+        const data = await res.json();
+        document.getElementById("metaReqId").textContent = `Req: ${data.requestId || "-"}`;
+        document.getElementById("metaDuration").textContent = `Duration: ${data.durationMs ?? "-"} ms`;
+        document.getElementById("metaService").textContent = `Service: ${data.suspectedService || "-"}`;
+        document.getElementById("metaTicket").textContent = `Ticket: ${data.ticketId || (data.ticketCreated ? "Created" : "None")}`;
+        document.getElementById("triageOutput").textContent = data.response || JSON.stringify(data, null, 2);
+        if (data.ticketId) {
+          document.getElementById("ticketIdInput").value = data.ticketId;
+        }
+        if (data.ticketCreated) {
+          loadTickets();
+        }
+      } catch (e) {
+        document.getElementById("triageOutput").textContent = "Error calling /api/triage: " + e.message;
+      }
+    }
+
+    function approveTicket() {
+      const svc = document.getElementById("metaService").textContent.replace("Service: ", "");
+      const targetSvc = (svc && svc !== "-") ? svc : "payment-gateway-service";
+      runTriage(`APPROVED_CREATE_TICKET — create a P1 incident ticket for ${targetSvc} based on the latest root cause.`);
+    }
+
+    async function sendLog() {
+      const payload = {
+        timestamp: document.getElementById("logTime").value,
+        service: document.getElementById("logService").value,
+        level: "ERROR",
+        traceId: "tr-" + Math.random().toString(36).substring(2, 8),
+        message: document.getElementById("logMessage").value,
+        updatedHealth: {
+          service: document.getElementById("logService").value,
+          status: "DEGRADED",
+          errorRatePct: 24.5,
+          p99LatencyMs: 3600,
+          resourceBottleneck: "Simulated live incident spike"
+        }
+      };
+      const res = await fetch(`${SERVER_URL}/api/telemetry/logs`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      document.getElementById("telemetryOutput").textContent = JSON.stringify(await res.json(), null, 2);
+    }
+
+    async function loadTickets() {
+      const res = await fetch(`${SERVER_URL}/api/tickets`);
+      const tickets = await res.json();
+      document.getElementById("ticketsOutput").textContent = JSON.stringify(tickets, null, 2);
+      const inputEl = document.getElementById("ticketIdInput");
+      if (!inputEl.value && Array.isArray(tickets) && tickets.length > 0) {
+        inputEl.value = tickets[tickets.length - 1].ticketId;
+      }
+    }
+
+    async function updateTicketStatus() {
+      const ticketId = document.getElementById("ticketIdInput").value.trim();
+      const status = document.getElementById("ticketStatusSelect").value;
+      const msgEl = document.getElementById("ticketUpdateMsg");
+
+      if (!ticketId) {
+        msgEl.textContent = "Please enter or refresh a Ticket ID first.";
+        return;
+      }
+
+      msgEl.textContent = `Updating ${ticketId} to ${status}...`;
+      try {
+        const res = await fetch(`${SERVER_URL}/api/tickets/${encodeURIComponent(ticketId)}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          msgEl.textContent = `Error (${res.status}): ${data.error || "Failed to update ticket"}`;
+          return;
+        }
+        msgEl.textContent = `Updated ${data.ticketId} -> ${data.status}`;
+        await loadTickets();
+      } catch (e) {
+        msgEl.textContent = "Request failed: " + e.message;
+      }
+    }
+</script>
+</body>
+</html>

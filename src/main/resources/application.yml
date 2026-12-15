@@ -1,0 +1,47 @@
+#server:
+#  port: 8081
+#
+#spring:
+#  application:
+#    name: pulseops-mcp
+#  ai:
+#    model:
+#      chat: google-genai
+#    google:
+#      genai:
+#        api-key: ${GEMINI_API_KEY:}
+#    mcp:
+#      server:
+#        name: pulseops-telemetry-server
+#        version: 1.0.0
+#        protocol: STREAMABLE
+#      client:
+#        enabled: false
+
+server:
+  port: 8080
+
+spring:
+  application:
+    name: pulseops-mcp
+  ai:
+    model:
+      chat: google-genai
+    google:
+      genai:
+        api-key: ${GEMINI_API_KEY:}
+        chat:
+          model: gemini-3.5-flash-lite
+    mcp:
+      server:
+        name: pulseops-telemetry-server
+        version: 1.0.0
+        protocol: STREAMABLE
+      client:
+        enabled: true
+        type: SYNC
+        streamable-http:
+          connections:
+            pulseops-server:
+              url: http://localhost:8081
+              endpoint: /mcp
